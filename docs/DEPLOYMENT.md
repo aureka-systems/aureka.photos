@@ -1,80 +1,39 @@
-# Deployment on Blossom
+# Deployment
 
-For now `aureka.photos` is not a website of its own: the shared Blossom proxy
-(`aureka-proxy-caddy`) answers both names with a **temporary redirect (302)**
-to `https://aureka.at/products/photos`. There is no container and no checkout on the server;
-the landing page in `web/` stays in the repository for later.
+`aureka.photos` is not a website of its own yet: `aureka.photos` and
+`www.aureka.photos` redirect to `https://aureka.at/products/photos`. The landing
+page in `web/` is kept for later and is not deployed.
 
-Why 302 and not 301: browsers cache a 301 indefinitely. Anyone who visits
-`aureka.photos` now would keep landing on `aureka.at` even after the real site
-launches.
+This guide is independent of the server. What is specific to the servers of
+Aureka Systems is documented in their internal infrastructure repository.
 
-Like `aureka.at`, this runs on Blossom only temporarily (Blossom is a
-preview/staging platform per `aureka-systems/infrastructure`), so the route is
-kept here and not in the infrastructure repository.
+## Redirect
 
-## Files
+Any web server can answer the redirect. With Caddy:
 
-- `deploy/blossom/aureka-photos.caddy`: route for the shared proxy;
-  `aureka.photos` and `www.aureka.photos` → `https://aureka.at/products/photos` (302).
-
-## 1. Route in the shared proxy (as `mjs`)
-
-Copy `deploy/blossom/aureka-photos.caddy` to Blossom (e.g. `scp` to `~/`),
-then validate it in a check copy first; the running proxy is not touched:
-
-```bash
-C=/srv/proxy/caddy/data/config
-sudo install -d -m 755 $C/aureka-photos-check
-sudo cp ~/aureka-photos.caddy $C/aureka-photos-check/
-{ cat /srv/proxy/caddy/app/Caddyfile; echo 'import /config/aureka-photos-check/*.caddy'; } | sudo tee $C/Caddyfile.aureka-photos-check >/dev/null
-sudo docker exec aureka-proxy-caddy-caddy-1 caddy validate --config /config/Caddyfile.aureka-photos-check --adapter caddyfile
+```caddyfile
+aureka.photos, www.aureka.photos {
+	redir https://aureka.at/products/photos temporary
+}
 ```
 
-Activate it, with a backup of `sites-enabled`. Reload only after a successful
-validation:
+The redirect is deliberately temporary (302), not permanent (301): browsers
+cache a 301 indefinitely, so visitors would keep landing on `aureka.at` even
+after the real site launches.
 
-```bash
-sudo cp -a $C/sites-enabled $C/backups/sites-enabled-$(date +%Y%m%d-%H%M%S)
-sudo cp ~/aureka-photos.caddy $C/sites-enabled/aureka-photos.caddy
-sudo docker exec aureka-proxy-caddy-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo docker exec aureka-proxy-caddy-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo rm -r $C/aureka-photos-check $C/Caddyfile.aureka-photos-check
-```
-
-Then check that the other sites behind the proxy still answer as usual.
-
-## 2. DNS and verification
-
-Set at Infomaniak (lower the TTL to 300 beforehand); leave MX and mail
-records unchanged:
-
-| Name | Type | Value |
-| --- | --- | --- |
-| `aureka.photos` | A | `179.237.76.73` |
-| `aureka.photos` | AAAA | `2001:1600:16:10::acf` |
-| `www.aureka.photos` | A | `179.237.76.73` |
-| `www.aureka.photos` | AAAA | `2001:1600:16:10::acf` |
-
-Follow the certificate issuance until `certificate obtained successfully`
-appears for both names (a redirect over HTTPS still needs a certificate):
-
-```bash
-sudo docker logs -f --since 2m aureka-proxy-caddy-caddy-1 2>&1 | grep -iE 'aureka\.photos|obtain|error'
-```
-
-Then:
+Point the A and AAAA records of both names to the server. A redirect over HTTPS
+needs a certificate too; Caddy obtains it itself. Then check both names:
 
 ```bash
 curl -I https://aureka.photos/
 curl -I https://www.aureka.photos/
 ```
 
-Expected: `HTTP/2 302` with `location: https://aureka.at/products/photos`.
+Expected: status 302 with `location: https://aureka.at/products/photos`.
 
-## Rollback / launching the real site
+## Launching the real site
 
-Remove `sites-enabled/aureka-photos.caddy`, validate and reload the proxy.
-For the real launch, replace the route with a `reverse_proxy` to a site
-container, following the pattern in `aureka-systems/aureka.at`
-(`docs/DEPLOYMENT.md`).
+The landing page is static, without a build step: a web server only has to serve
+the directory `web/`. Replace the redirect with that server. For a container
+behind a reverse proxy and deployment through GitHub releases, follow the
+[deployment guide of aureka.at](https://github.com/aureka-systems/aureka.at/blob/main/docs/DEPLOYMENT.md).
